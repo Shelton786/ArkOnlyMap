@@ -606,6 +606,48 @@ export async function rejectClaim(db, id) {
   return getEvent(db, id);
 }
 
+// 撤销已通过的认领（管理员专用）：清空活动上的认领关联，并在认领人不再持有
+// 任何已通过认领且角色为 organizer 时降回 user。与 rejectClaim 的区别是只处理
+// approved 状态；pending 的认领仍走 rejectClaim。清空 organizer_user_id 会让
+// canEditEvent 立即失去主办权限。
+export async function revokeClaim(db, id) {
+  const ev = await getEvent(db, id);
+  if (!ev || ev.organizer_claim_status !== 'approved') return ev;
+  const claimer = ev.organizer_user_id != null ? ev.organizer_user_id : ev.organizer_claim_user_id;
+  await db
+    .prepare("UPDATE conventions SET organizer_claim_status = 'none', organizer_claim_user_id = NULL, organizer_user_id = NULL WHERE id = ? AND organizer_claim_status = 'approved'")
+    .bind(id)
+    .run();
+  if (claimer != null) {
+    const u = await db.prepare('SELECT id, role FROM users WHERE id = ?').bind(claimer).first();
+    if (u && u.role === 'organizer') {
+      const left = await db
+        .prepare("SELECT COUNT(*) AS n FROM conventions WHERE organizer_user_id = ? AND organizer_claim_status = 'approved'")
+        .bind(claimer)
+        .first();
+      if (!left || Number(left.n) === 0) {
+        await db.prepare('UPDATE users SET role = ? WHERE id = ?').bind('user', claimer).run();
+      }
+    }
+  }
+  return getEvent(db, id);
+}
+
+// 已通过的认领列表（后台撤销用）：只取展示所需列，避免全字段 JOIN。
+export async function listApprovedClaims(db) {
+  const r = await db
+    .prepare(
+      `SELECT c.id, c.title, c.city, c.start_date, c.organizer,
+        u.id AS claim_user_id, u.username AS claim_user_name, u.amid AS claim_user_amid, u.role AS claim_user_role
+        FROM conventions c
+        LEFT JOIN users u ON u.id = c.organizer_user_id
+        WHERE c.organizer_claim_status = 'approved'
+        ORDER BY c.updated_at DESC`
+    )
+    .all();
+  return r.results || [];
+}
+
 // 待审认领列表：organizer_claim_status = 'pending' 的活动，附带认领申请人信息。
 export async function listPendingClaims(db) {
   const r = await db

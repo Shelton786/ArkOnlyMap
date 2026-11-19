@@ -30,7 +30,7 @@ import { Hono } from 'hono';
 import * as db from './db-d1.js';
 import * as auth from './auth.js';
 import { geocode, geocodeBatch, hasKey } from './geocode.js';
-import { edgeCache } from './edge-cache.js';
+import { edgeCache, clearEdgeCache } from './edge-cache.js';
 
 export function createApp() {
   const app = new Hono();
@@ -505,6 +505,23 @@ export function createApp() {
     return c.json(ev);
   });
 
+  // 撤销「已通过」的认领（冒领/主办失联时用）：清空认领关联并收回主办角色。
+  // 详情页 SSR 由 edgeCache 缓存 15 分钟，写库后主动清当前 PoP 的缓存副本。
+  app.post('/api/events/:id/claim/revoke', auth.requireAdminOrAbove, async (c) => {
+    const id = Number(c.req.param('id'));
+    const existing = await db.getEvent(c.env.DB, id);
+    if (!existing) return c.json({ error: '未找到该活动' }, 404);
+    if (existing.organizer_claim_status !== 'approved') {
+      return c.json({ error: '该活动没有已通过的认领可撤销' }, 409);
+    }
+    const ev = await db.revokeClaim(c.env.DB, id);
+    try {
+      const u = new URL(c.req.url);
+      await clearEdgeCache(`${u.origin}/event/${id}`);
+    } catch (e) { console.warn('clear event page cache failed:', e.message); }
+    return c.json(ev);
+  });
+
   // ---------------- 管理员：审核队列 ----------------
   // 补充类型的字段中文名（生成 diff 用）
   const DIFF_LABELS = {
@@ -541,6 +558,11 @@ export function createApp() {
   // 待审认领（主办认领申请）
   app.get('/api/admin/claims', auth.requireAdminOrAbove, async (c) => {
     return c.json(await db.listPendingClaims(c.env.DB));
+  });
+
+  // 已通过认领（供管理员撤销，避免再手工改库）
+  app.get('/api/admin/claims/approved', auth.requireAdminOrAbove, async (c) => {
+    return c.json(await db.listApprovedClaims(c.env.DB));
   });
 
   app.post('/api/admin/review/:id', auth.requireAdminOrAbove, async (c) => {

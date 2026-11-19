@@ -37,3 +37,15 @@ export async function edgeCache(cacheKeyUrl, ttlSeconds, fetcher) {
   catch (e) { console.warn('edge cache put failed:', e.message); }
   return res;
 }
+
+/**
+ * 主动失效一个已缓存的响应（如管理员撤销认领后立刻更新详情页）。
+ * 注意：Cloudflare Cache API 按数据中心隔离，只能清掉当前 PoP 的副本；
+ * 其他 PoP 仍会在 edgeCache 的 TTL（详情页 900s）到期后自然更新。
+ * @param {string} cacheKeyUrl 与写入时完全一致的完整 URL（详情页用 origin + pathname）
+ */
+export async function clearEdgeCache(cacheKeyUrl) {
+  try {
+    await caches.default.delete(new Request(cacheKeyUrl, { method: 'GET' }));
+  } catch (e) { console.warn('edge cache delete failed:', e.message); }
+}

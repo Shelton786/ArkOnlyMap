@@ -45,7 +45,7 @@ const env = {
   SESSION_SECRET: 'test-secret-for-local',
 };
 // Node 环境没有 Cloudflare Cache API：给空实现，让边缘缓存分支直接走 MISS。
-globalThis.caches = { default: { match: async () => undefined, put: async () => {} } };
+globalThis.caches = { default: { match: async () => undefined, put: async () => {}, delete: async () => true } };
 
 // 按文件名顺序应用全部迁移：登录限流、认领人等表在 0003+ 才出现，只跑前两个会缺表。
 const migrationDir = new URL('../migrations/', import.meta.url);
@@ -323,8 +323,7 @@ const run = async () => {
 
   // 0011 加列后的限流清理：遗留行清掉、锁定中的行保留、新行带时间戳
   bs.prepare('INSERT OR REPLACE INTO login_throttle (key, fails, locked_until, updated_at) VALUES (?, ?, NULL, NULL)')
-    .run('legacy-key', 5);
-  bs.prepare('INSERT OR REPLACE INTO login_throttle (key, fails, locked_until, updated_at) VALUES (?, ?, ?, NULL)')
+    .run('legacy-key', 5);  bs.prepare('INSERT OR REPLACE INTO login_throttle (key, fails, locked_until, updated_at) VALUES (?, ?, ?, NULL)')
     .run('locked-key', 10, new Date(Date.now() + 600000).toISOString());
   await recordLoginFail(env.DB, 'probe-key');
   check('P1 限流：迁移前遗留行被清理',
@@ -333,6 +332,26 @@ const run = async () => {
     !!bs.prepare('SELECT 1 FROM login_throttle WHERE key = ?').get('locked-key'));
   check('P1 限流：新写入行带 updated_at',
     !!bs.prepare('SELECT updated_at FROM login_throttle WHERE key = ?').get('probe-key')?.updated_at);
+
+  // ---------------- 管理员撤销认领 ----------------
+  const deniedRevoke = await req(`/api/events/${pendingId}/claim/revoke`,
+    { method: 'POST', headers: { Cookie: `ark_session=${tokenUser}` } });
+  check('普通用户无权撤销认领', deniedRevoke.status === 403, `status=${deniedRevoke.status}`);
+  const approvedClaims = await (await req('/api/admin/claims/approved',
+    { headers: { Cookie: `ark_session=${freshToken}` } })).json();
+  check('已通过认领列表含目标活动', Array.isArray(approvedClaims)
+    && approvedClaims.some((e) => e.id === pendingId));
+  const revoked = await req(`/api/events/${pendingId}/claim/revoke`,
+    { method: 'POST', headers: { Cookie: `ark_session=${freshToken}` } });
+  check('管理员撤销认领成功', revoked.ok, `status=${revoked.status}`);
+  const afterRevoke = await (await req(`/api/events/${pendingId}`,
+    { headers: { Cookie: `ark_session=${freshToken}` } })).json();
+  check('撤销后认领关联全部清空',
+    afterRevoke.organizer_claim_status === 'none' && afterRevoke.organizer_user_id == null
+      && afterRevoke.organizer_claim_user_id == null);
+  const againRevoke = await req(`/api/events/${pendingId}/claim/revoke`,
+    { method: 'POST', headers: { Cookie: `ark_session=${freshToken}` } });
+  check('重复撤销返回 409', againRevoke.status === 409, `status=${againRevoke.status}`);
 
   console.log(`\n结果：通过 ${pass} / 失败 ${fail}`);
   process.exit(fail ? 1 : 0);
