@@ -217,11 +217,13 @@
           </td>
           <td>
             <div class="ua-user">
-              ${avatarHtml(u)}
-              <div class="ua-user-main">
-                <span class="ua-display">${E(u.display_name || u.username)}</span>
-                <span class="ua-username">@${E(u.username)}</span>
-              </div>
+              ${u.amid ? `<a class="ua-user-link" href="/account/${encodeURIComponent(u.amid)}" target="_blank" rel="noopener" title="打开 ${E(u.display_name || u.username)} 的公开主页">` : ''}
+                ${avatarHtml(u)}
+                <div class="ua-user-main">
+                  <span class="ua-display">${E(u.display_name || u.username)}</span>
+                  <span class="ua-username">@${E(u.username)}</span>
+                </div>
+              ${u.amid ? '</a>' : ''}
             </div>
           </td>
           <td class="ua-col-amid ua-mono">${E(u.amid || '—')}</td>

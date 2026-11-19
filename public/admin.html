@@ -96,6 +96,9 @@
     .ua-table input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--ak-primary); cursor: pointer; }
     .ua-table input[type="checkbox"]:disabled { cursor: not-allowed; opacity: .4; }
     .ua-user { display: flex; align-items: center; gap: 9px; min-width: 140px; }
+    .ua-user-link { display: flex; align-items: center; gap: 9px; text-decoration: none; border-radius: 6px; }
+    .ua-user-link:hover .ua-display { color: var(--ak-primary); text-decoration: underline; }
+    .ua-user-link:focus-visible { outline: 2px solid var(--ak-primary); outline-offset: 2px; }
     .ua-avatar { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; flex: 0 0 auto; }
     .ua-avatar--text { display: inline-flex; align-items: center; justify-content: center;
       background: linear-gradient(135deg, var(--ak-primary), var(--ak-primary-dark));
@@ -347,31 +350,58 @@
     loadReview();
   }
 
-  // ---------------- 待审认领 ----------------
+  // ---------------- 待审认领 + 已通过认领（可撤销） ----------------
   async function loadClaims() {
     const box = document.getElementById('tab-content');
     try {
-      const r = await api('/api/admin/claims');
-      if (!r.ok) { box.innerHTML = `<p class="admin-empty">无权限或加载失败</p>`; return; }
+      const [r, rApproved] = await Promise.all([
+        api('/api/admin/claims'),
+        api('/api/admin/claims/approved'),
+      ]);
+      if (!r.ok || !rApproved.ok) { box.innerHTML = `<p class="admin-empty">无权限或加载失败</p>`; return; }
       const list = await r.json();
+      const approved = await rApproved.json();
       setCount('claims', list.length);
-      if (!list.length) { box.innerHTML = `<p class="admin-empty">暂无待审核认领 🎉</p>`; return; }
-      box.innerHTML = '';
-      for (const ev of list) {
-        const item = document.createElement('div');
-        item.className = 'claim-item';
-        const claimer = ev.claim_user_name
-          ? `${esc(ev.claim_user_name)}${ev.claim_user_amid ? '（' + esc(ev.claim_user_amid) + '）' : ''}`
-          : '未知用户';
-        item.innerHTML = `
-          <div class="ri-head"><b>${esc(ev.title)}</b><span class="badge badge--pending">主办认领</span></div>
-          <div class="ri-meta">${esc(ev.city || '未知城市')} · 认领申请人 ${claimer}</div>
-          <div class="ri-actions">
-            <button class="ak-btn ak-btn--sm ak-btn--primary" data-act="approve-claim" data-id="${ev.id}">通过认领</button>
-            <button class="ak-btn ak-btn--sm ak-btn--danger" data-act="reject-claim" data-id="${ev.id}">驳回认领</button>
-          </div>`;
-        box.appendChild(item);
+      let html = '';
+      if (!list.length) {
+        html += `<p class="admin-empty">暂无待审核认领 🎉</p>`;
+      } else {
+        html += `<div class="ua-subtitle">待审核（${list.length}）</div>`;
+        for (const ev of list) {
+          const claimer = ev.claim_user_name
+            ? `${esc(ev.claim_user_name)}${ev.claim_user_amid ? '（' + esc(ev.claim_user_amid) + '）' : ''}`
+            : '未知用户';
+          html += `
+            <div class="claim-item">
+              <div class="ri-head"><b>${esc(ev.title)}</b><span class="badge badge--pending">主办认领</span></div>
+              <div class="ri-meta">${esc(ev.city || '未知城市')} · 认领申请人 ${claimer}</div>
+              <div class="ri-actions">
+                <button class="ak-btn ak-btn--sm ak-btn--primary" data-act="approve-claim" data-id="${ev.id}">通过认领</button>
+                <button class="ak-btn ak-btn--sm ak-btn--danger" data-act="reject-claim" data-id="${ev.id}">驳回认领</button>
+              </div>
+            </div>`;
+        }
       }
+      html += `<div class="ua-subtitle" style="margin-top:20px">已通过认领（${Array.isArray(approved) ? approved.length : 0}）</div>`;
+      if (!Array.isArray(approved) || !approved.length) {
+        html += `<p class="admin-empty">暂无已通过的认领</p>`;
+      } else {
+        for (const ev of approved) {
+          const claimer = ev.claim_user_name
+            ? `${esc(ev.claim_user_name)}${ev.claim_user_amid ? '（' + esc(ev.claim_user_amid) + '）' : ''}`
+            : '未知用户';
+          html += `
+            <div class="claim-item">
+              <div class="ri-head"><b>${esc(ev.title)}</b><span class="badge role-org">已认领</span></div>
+              <div class="ri-meta">${esc(ev.city || '未知城市')} · ${esc(ev.start_date || '日期待定')} · 主办 ${claimer}</div>
+              <div class="ri-actions">
+                ${ev.claim_user_amid ? `<a class="ak-btn ak-btn--ghost ak-btn--sm" href="/account/${encodeURIComponent(ev.claim_user_amid)}" target="_blank" rel="noopener" style="text-decoration:none">查看主页</a>` : ''}
+                <button class="ak-btn ak-btn--sm ak-btn--danger" data-act="revoke-claim" data-id="${ev.id}">撤销认领</button>
+              </div>
+            </div>`;
+        }
+      }
+      box.innerHTML = html;
       box.querySelectorAll('button[data-act]').forEach((b) => {
         b.onclick = () => claimAction(b.dataset.id, b.dataset.act);
       });
@@ -381,12 +411,16 @@
   }
 
   async function claimAction(id, action) {
+    if (action === 'revoke-claim'
+      && !confirm('确定撤销这条活动的认领吗？\n主办权限会被收回，该用户可以再次发起认领。')) return;
     const path = action === 'approve-claim'
       ? `/api/events/${id}/claim/approve`
-      : `/api/events/${id}/claim/reject`;
+      : action === 'revoke-claim'
+        ? `/api/events/${id}/claim/revoke`
+        : `/api/events/${id}/claim/reject`;
     const r = await api(path, { method: 'POST' });
     if (!r.ok) { const d = await r.json().catch(() => ({})); toast(d.error || '操作失败'); return; }
-    toast(action === 'approve-claim' ? '已通过认领' : '已驳回认领');
+    toast(action === 'approve-claim' ? '已通过认领' : action === 'revoke-claim' ? '已撤销认领' : '已驳回认领');
     loadClaims();
   }
 
