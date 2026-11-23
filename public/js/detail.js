@@ -48,7 +48,8 @@ function openDetail(ev) {
 }
 
 function renderDetailPanel(ev) {
-  const p = ev.poster_url ? `<img class="detail-poster" src="${esc(safeUrl(ev.poster_url))}" loading="lazy" onerror="this.style.display='none'"/>` : '';
+  // B站图床(i0/i1/i2.hdslb.com)有 Referer 防盗链，no-referrer 才能正常显示
+  const p = ev.poster_url ? `<img class="detail-poster" src="${esc(safeUrl(ev.poster_url))}" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.display='none'"/>` : '';
   const link = safeUrl(ev.source_url) ? `<a class="detail-link" href="${esc(ev.source_url)}" target="_blank" rel="noopener">查看官方信息 ↗</a>` : '';
   const tags = Array.isArray(ev.tags) ? ev.tags : [];
   const u = state.user;

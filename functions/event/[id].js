@@ -111,7 +111,7 @@ function renderPage(ev) {
     <article>
       <h2 class="detail-title">${esc(ev.title)}</h2>
       <p class="detail-sub"><span class="badge badge--${esc(ev.status)}">${status}</span> · ${esc(fmtDate(ev))}</p>
-      ${poster ? `<img class="detail-poster" src="${esc(poster)}" alt="${esc(ev.title)}海报" loading="lazy" onerror="this.style.display='none'"/>` : ''}
+      ${poster ? `<img class="detail-poster" src="${esc(poster)}" alt="${esc(ev.title)}海报" referrerpolicy="no-referrer" loading="lazy" onerror="this.style.display='none'"/>` : ''}
       <div class="detail-body">
         <div class="detail-rows">${rows}</div>
         <div class="detail-desc">${esc(ev.description)}</div>
